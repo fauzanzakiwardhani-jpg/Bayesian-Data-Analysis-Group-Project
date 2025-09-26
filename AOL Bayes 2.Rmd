@@ -1,0 +1,224 @@
+---
+title: "AOL Bayes 2"
+author: "Raf"
+date: "2024-12-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(rjags)
+library(coda)
+library(ggplot2)
+library(dplyr)
+```
+
+```{r}
+## Read csv
+data <- read.csv("dft-road-casualty-statistics-collision-2022.csv")
+
+```
+```{r}
+# Missing Value
+missing_values <- data.frame(
+  Column = names(data),
+  Missing_Values = sapply(data, function(x) sum(is.na(x))),
+  stringsAsFactors = FALSE
+)
+
+missing_values$Missing_Percentage <- (missing_values$Missing_Values / nrow(data)) * 100
+
+# Print missing values summary
+print(missing_values)
+```
+
+#EDA
+```{r}
+# Summary numerical columns
+numerical_columns <- sapply(data, is.numeric)
+summary(data[, numerical_columns])
+```
+
+```{r}
+# Plot accident severity distribution
+ggplot(data, aes(x = factor(accident_severity))) +
+  geom_bar(fill = "steelblue") +
+  labs(x = "Accident Severity", y = "Count", title = "Distribution of Accident Severity") +
+  theme_minimal()
+```
+
+```{r}
+# Mean number of casualties in each day
+casualties_by_day <- data %>%
+  group_by(day_of_week) %>%
+  summarise(mean_casualties = mean(number_of_casualties, na.rm = TRUE))
+
+ggplot(casualties_by_day, aes(x = day_of_week, y = mean_casualties)) +
+  geom_col(fill = "lightblue") +
+  labs(x = "Day of the Week", y = "Mean Number of Casualties", title = "Mean Number of Casualties by Day of the Week") +
+  theme_minimal()
+```
+
+```{r}
+# Distribution of speed limits
+ggplot(data, aes(x = speed_limit)) +
+  geom_histogram(binwidth = 10, fill = "skyblue", color = "black") +
+  labs(x = "Speed Limit (mph)", y = "Count", title = "Distribution of Speed Limits") +
+  theme_minimal()
+```
+
+```{r}
+# Boxplot for speed limit by accident severity
+ggplot(data, aes(x = factor(accident_severity), y = speed_limit)) +
+  geom_boxplot(fill = "lightgreen") +
+  labs(x = "Accident Severity", y = "Speed Limit (mph)", title = "Speed Limit vs. Accident Severity") +
+  theme_minimal()
+
+```
+```{r}
+# Urban vs rural area accident distribution
+ggplot(data, aes(x = factor(urban_or_rural_area), fill = factor(accident_severity))) +
+  geom_bar(position = "dodge") +
+  labs(x = "Urban or Rural Area", y = "Count", fill = "Accident Severity", title = "Urban vs. Rural Area Accidents") +
+  theme_minimal()
+
+```
+```{r}
+# Distribution of number of vehicles
+ggplot(data, aes(x = number_of_vehicles)) +
+  geom_histogram(binwidth = 1, fill = "lightblue", color = "black") +
+  labs(x = "Number of Vehicles Involved", y = "Count", title = "Distribution of Number of Vehicles Involved in Accidents") +
+  theme_minimal()
+
+```
+
+```{r}
+# Accidents by hour
+data$hour <- as.numeric(sub(":.*", "", data$time))
+
+ggplot(data, aes(x = hour)) +
+  geom_histogram(binwidth = 1, fill = "lightpink", color = "black") +
+  labs(x = "Hour of the Day", y = "Count", title = "Accidents by Time of Day") +
+  theme_minimal()
+```
+```{r}
+# Heatmap of accident severity by day of the week and hour
+data$hour <- as.numeric(sub(":.*", "", data$time))
+
+ggplot(data, aes(x = hour, y = day_of_week, fill = accident_severity)) +
+  geom_tile() +
+  labs(x = "Hour of the Day", y = "Day of the Week", fill = "Accident Severity", title = "Heatmap of Accident Severity by Day and Time") +
+  theme_minimal()
+```
+
+```{r}
+dta <- data.frame(
+  Severity = as.factor(data$accident_severity),
+  Road_Type = as.factor(data$road_type),
+  Speed_Limit = as.numeric(data$speed_limit),
+  Junction_Detail = as.factor(data$junction_detail),
+  Light_Conditions = as.factor(data$light_conditions),
+  Weather_Conditions = as.factor(data$weather_conditions),
+  Road_Surface_Conditions = as.factor(data$road_surface_conditions)
+)
+
+dta <- dta[1:min(2000, nrow(dta)), ]
+
+dta
+
+```
+
+```{r}
+jags_model <- "
+model {
+  for (i in 1:N) {
+    Severity[i] ~ dpois(lambda[i])
+    log(lambda[i]) <- beta0 + beta1 * Road_Type[i] +
+                      beta2 * Speed_Limit[i] +
+                      beta3 * Junction_Detail[i] +
+                      beta4 * Light_Conditions[i] +
+                      beta5 * Weather_Conditions[i] +
+                      beta6 * Road_Surface_Conditions[i]
+  }
+  
+  # Priors
+  beta0 ~ dnorm(0, 0.001)
+  beta1 ~ dnorm(0, 0.001)
+  beta2 ~ dnorm(0, 0.001)
+  beta3 ~ dnorm(0, 0.001)
+  beta4 ~ dnorm(0, 0.001)
+  beta5 ~ dnorm(0, 0.001)
+  beta6 ~ dnorm(0, 0.001)
+}
+"
+```
+
+
+```{r}
+jags_data <- list(
+  Severity = dta$Severity,
+  Road_Type = dta$Road_Type,
+  Speed_Limit = dta$Speed_Limit,
+  Junction_Detail = dta$Junction_Detail,
+  Light_Conditions = dta$Light_Conditions,
+  Weather_Conditions = dta$Weather_Conditions,
+  Road_Surface_Conditions = dta$Road_Surface_Conditions,
+  N = nrow(dta)
+)
+
+params <- c("beta0", "beta1", "beta2", "beta3", "beta4", "beta5", "beta6")
+
+```
+
+```{r}
+
+model <- jags.model(textConnection(jags_model), data = jags_data, n.chains = 3)
+
+update(model, n.iter = 750)
+
+samples <- coda.samples(
+  model = model,
+  variable.names = params,
+  n.iter = 1000
+)
+```
+
+```{r}
+summary(samples)
+
+posterior <- as.data.frame(as.matrix(samples))
+```
+
+
+```{r}
+library(ggplot2)
+postplt <- reshape2::melt(posterior)
+ggplot(postplt, aes(x = value, fill = variable)) +
+  geom_density(alpha = 0.7) +
+  facet_wrap(~variable, scales = "free") +
+  labs(title = "Posterior", x = "Parameter", y = "Density") +
+  theme_minimal()
+```
+
+```{r}
+library(reshape2)
+
+traceplot(samples)
+
+mcmc_samples <- as.matrix(samples)
+mcmc_trace <- data.frame(
+  Iteration = 1:nrow(mcmc_samples),
+  mcmc_samples
+)
+
+mcmctraceplt <- melt(mcmc_trace, id.vars = "Iteration")
+
+ggplot(mcmctraceplt, aes(x = Iteration, y = value, color = variable)) +
+  geom_line(alpha = 0.7) +
+  facet_wrap(~variable, scales = "free", ncol = 2) +
+  labs(title = "Trace Plots", x = "Iteration", y = "Parameter Value") +
+  theme_minimal()
+```
